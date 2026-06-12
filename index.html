@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🐍 Змейка со сюрпризом</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#0f0f0f;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-height:100vh;padding:1.5rem 1rem}
+h1{font-size:22px;font-weight:500;margin-bottom:4px}
+#sub{font-size:13px;color:#888;margin-bottom:1rem}
+#score-bar{display:flex;gap:24px;margin-bottom:12px}
+.stat{display:flex;flex-direction:column;align-items:center}
+.stat-label{font-size:11px;color:#666;text-transform:uppercase;letter-spacing:.05em}
+.stat-val{font-size:20px;font-weight:500;color:#fff}
+#gc{border:1px solid #333;border-radius:8px;display:block;background:#111;touch-action:none}
+#controls{margin-top:10px;display:flex;gap:8px}
+button{font-size:13px;padding:7px 18px;border-radius:8px;border:1px solid #333;background:#1a1a1a;color:#fff;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation;transition:background .15s,transform .1s}
+button:hover{background:#252525}
+button:active{transform:scale(0.95)}
+#dpad{display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,52px);gap:6px;margin-top:12px}
+#dpad button{width:52px;height:52px;padding:0;display:flex;align-items:center;justify-content:center;font-size:22px}
+#hint{font-size:11px;color:#555;margin-top:8px}
+#game-wrap{position:relative;display:inline-block}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.75);border-radius:8px;z-index:5}
+#overlay-box{background:#1a1a1a;border:1px solid #333;border-radius:12px;padding:2rem 2.5rem;text-align:center;max-width:260px}
+#overlay-box h2{font-size:20px;font-weight:500;margin-bottom:8px}
+#overlay-box p{font-size:13px;color:#888;margin-bottom:1.2rem;line-height:1.6}
+#overlay-box button{width:100%;padding:9px;font-size:14px;background:#222;border-color:#444}
+#screamer{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:#000;flex-direction:column;cursor:pointer}
+#sc{max-width:100%;max-height:85vh}
+#screamer-msg{color:#ff2020;font-size:clamp(1rem,4vw,1.8rem);font-weight:700;margin-top:1rem;font-family:monospace;text-align:center;animation:shake .08s infinite;padding:0 1rem}
+@keyframes shake{0%{transform:translate(-5px,0)}50%{transform:translate(5px,0)}100%{transform:translate(-5px,0)}}
+#screamer-hint{color:#555;font-size:12px;margin-top:8px}
+</style>
+</head>
+<body>
+
+<h1>🐍 Змейка</h1>
+<p id="sub">Собирай еду, избегай стен!</p>
+
+<div id="score-bar">
+  <div class="stat"><span class="stat-label">Очки</span><span class="stat-val" id="score">0</span></div>
+  <div class="stat"><span class="stat-label">Рекорд</span><span class="stat-val" id="best">0</span></div>
+  <div class="stat"><span class="stat-label">Уровень</span><span class="stat-val" id="level">1</span></div>
+</div>
+
+<div id="game-wrap">
+  <canvas id="gc" width="400" height="400"></canvas>
+  <div id="overlay">
+    <div id="overlay-box">
+      <h2>Змейка 🐍</h2>
+      <p>Стрелки, WASD или кнопки ниже.<br>Собирай еду, не врезайся!</p>
+      <button id="btnOverlayStart">Начать игру</button>
+    </div>
+  </div>
+</div>
+
+<div id="controls">
+  <button id="btnStart">▶ Играть</button>
+  <button id="btnPause">⏸ Пауза</button>
+</div>
+
+<div id="dpad">
+  <div></div>
+  <button id="dUp">▲</button>
+  <div></div>
+  <button id="dLeft">◄</button>
+  <div></div>
+  <button id="dRight">►</button>
+  <div></div>
+  <button id="dDown">▼</button>
+  <div></div>
+</div>
+<p id="hint">Стрелки / WASD / кнопки / свайп по полю · Пробел — пауза</p>
+
+<div id="screamer">
+  <canvas id="sc" width="600" height="400"></canvas>
+  <div id="screamer-msg">👁 Я ВСЁ ВРЕМЯ НАБЛЮДАЛ ЗА ТОБОЙ 👁</div>
+  <p id="screamer-hint">кликни или нажми любую клавишу</p>
+</div>
+
+<script>
+const gc=document.getElementById('gc');
+const ctx=gc.getContext('2d');
+const sc=document.getElementById('sc');
+const sctx=sc.getContext('2d');
+const CELL=20,COLS=20,ROWS=20;
+let snake,dir,nextDir,food,score,best=0;
+let running=false,paused=false,loop,screamTimer;
+let screamShown=false,screamScheduled=false,screamTime=0,gameStart=0;
+let particles=[];
+
+function initGame(){
+  snake=[{x:10,y:10},{x:9,y:10},{x:8,y:10}];
+  dir={x:1,y:0};nextDir={x:1,y:0};
+  score=0;particles=[];
+  placeFood();updateStats();
+  screamShown=false;screamScheduled=false;
+  gameStart=Date.now();
+  screamTime=8000+Math.random()*12000;
+}
+
+function placeFood(){
+  let pos;
+  do{pos={x:Math.floor(Math.random()*COLS),y:Math.floor(Math.random()*ROWS)}}
+  while(snake.some(s=>s.x===pos.x&&s.y===pos.y));
+  food=pos;
+}
+
+function updateStats(){
+  document.getElementById('score').textContent=score;
+  document.getElementById('best').textContent=best;
+  document.getElementById('level').textContent=Math.floor(score/5)+1;
+}
+
+function draw(){
+  ctx.fillStyle='#111';ctx.fillRect(0,0,400,400);
+  ctx.strokeStyle='#1a1a1a';ctx.lineWidth=0.5;
+  for(let i=0;i<COLS;i++){ctx.beginPath();ctx.moveTo(i*CELL,0);ctx.lineTo(i*CELL,400);ctx.stroke();}
+  for(let j=0;j<ROWS;j++){ctx.beginPath();ctx.moveTo(0,j*CELL);ctx.lineTo(400,j*CELL);ctx.stroke();}
+
+  snake.forEach((s,i)=>{
+    const t=i/snake.length;
+    ctx.fillStyle=i===0?'#4ade80':`hsl(${130-t*30},${80-t*20}%,${50-t*10}%)`;
+    ctx.beginPath();
+    if(ctx.roundRect){ctx.roundRect(s.x*CELL+1,s.y*CELL+1,CELL-2,CELL-2,i===0?6:4);}
+    else{ctx.rect(s.x*CELL+1,s.y*CELL+1,CELL-2,CELL-2);}
+    ctx.fill();
+    if(i===0){
+      ctx.fillStyle='#000';
+      const ex=dir.x===1?14:dir.x===-1?4:8,ey=dir.y===1?14:dir.y===-1?4:8;
+      ctx.beginPath();ctx.arc(s.x*CELL+ex,s.y*CELL+ey,2.5,0,Math.PI*2);ctx.fill();
+    }
+  });
+
+  const pulse=0.8+0.2*Math.sin(Date.now()/300);
+  ctx.fillStyle=`hsl(0,90%,${50*pulse}%)`;
+  ctx.beginPath();ctx.arc(food.x*CELL+CELL/2,food.y*CELL+CELL/2,CELL/2-2,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.3)';
+  ctx.beginPath();ctx.arc(food.x*CELL+CELL/2-2,food.y*CELL+CELL/2-2,3,0,Math.PI*2);ctx.fill();
+
+  particles=particles.filter(p=>{
+    p.x+=p.vx;p.y+=p.vy;p.life-=2;
+    ctx.globalAlpha=p.life/100;
+    ctx.fillStyle=p.color;
+    ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();
+    ctx.globalAlpha=1;
+    return p.life>0;
+  });
+}
+
+function spawnParticles(x,y){
+  for(let i=0;i<12;i++){
+    const a=Math.random()*Math.PI*2,sp=1+Math.random()*2;
+    particles.push({x:x*CELL+CELL/2,y:y*CELL+CELL/2,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,
+      life:80+Math.random()*20,r:2+Math.random()*2,color:`hsl(${Math.random()*60},90%,60%)`});
+  }
+}
+
+function step(){
+  if(!running||paused)return;
+  dir={...nextDir};
+  const head={x:snake[0].x+dir.x,y:snake[0].y+dir.y};
+  if(head.x<0||head.x>=COLS||head.y<0||head.y>=ROWS||snake.some(s=>s.x===head.x&&s.y===head.y)){
+    gameOver();return;
+  }
+  snake.unshift(head);
+  if(head.x===food.x&&head.y===food.y){
+    score+=10;if(score>best)best=score;
+    spawnParticles(food.x,food.y);placeFood();
+  }else{snake.pop();}
+  updateStats();
+  if(!screamScheduled&&!screamShown&&Date.now()-gameStart>screamTime){
+    screamScheduled=true;
+    screamTimer=setTimeout(triggerScream,300);
+  }
+}
+
+function gameOver(){
+  running=false;clearInterval(loop);
+  ctx.fillStyle='rgba(0,0,0,.6)';ctx.fillRect(0,0,400,400);
+  ctx.fillStyle='#f87171';ctx.font='bold 28px system-ui,sans-serif';ctx.textAlign='center';
+  ctx.fillText('КОНЕЦ!',200,180);
+  ctx.fillStyle='#fff';ctx.font='16px system-ui,sans-serif';
+  ctx.fillText('Очки: '+score,200,215);
+  ctx.fillText('Нажми Играть',200,245);
+  ctx.textAlign='left';
+}
+
+function startGame(){
+  document.getElementById('overlay').style.display='none';
+  clearInterval(loop);if(screamTimer)clearTimeout(screamTimer);
+  initGame();running=true;paused=false;
+  document.getElementById('btnPause').textContent='⏸ Пауза';
+  loop=setInterval(()=>{step();draw();},150);
+}
+
+document.getElementById('btnStart').onclick=startGame;
+document.getElementById('btnOverlayStart').onclick=startGame;
+document.getElementById('btnPause').onclick=()=>{
+  if(!running)return;
+  paused=!paused;
+  document.getElementById('btnPause').textContent=paused?'▶ Продолжить':'⏸ Пауза';
+};
+
+document.addEventListener('keydown',e=>{
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' ','w','a','s','d'].includes(e.key.toLowerCase()||e.key))e.preventDefault();
+  const k=e.key.toLowerCase();
+  if((k==='arrowup'||k==='w')&&dir.y!==1)nextDir={x:0,y:-1};
+  if((k==='arrowdown'||k==='s')&&dir.y!==-1)nextDir={x:0,y:1};
+  if((k==='arrowleft'||k==='a')&&dir.x!==1)nextDir={x:-1,y:0};
+  if((k==='arrowright'||k==='d')&&dir.x!==-1)nextDir={x:1,y:0};
+  if(e.key===' ')document.getElementById('btnPause').click();
+});
+
+function setDir(dx,dy){
+  if(dx===0&&dy===-1&&dir.y!==1)nextDir={x:0,y:-1};
+  if(dx===0&&dy===1&&dir.y!==-1)nextDir={x:0,y:1};
+  if(dx===-1&&dy===0&&dir.x!==1)nextDir={x:-1,y:0};
+  if(dx===1&&dy===0&&dir.x!==-1)nextDir={x:1,y:0};
+}
+
+[['dUp',0,-1],['dDown',0,1],['dLeft',-1,0],['dRight',1,0]].forEach(([id,dx,dy])=>{
+  const btn=document.getElementById(id);
+  btn.addEventListener('touchstart',e=>{e.preventDefault();setDir(dx,dy);},{passive:false});
+  btn.addEventListener('mousedown',()=>setDir(dx,dy));
+});
+
+let touchStartX=0,touchStartY=0;
+gc.addEventListener('touchstart',e=>{touchStartX=e.touches[0].clientX;touchStartY=e.touches[0].clientY;e.preventDefault();},{passive:false});
+gc.addEventListener('touchend',e=>{
+  const dx=e.changedTouches[0].clientX-touchStartX;
+  const dy=e.changedTouches[0].clientY-touchStartY;
+  if(Math.abs(dx)<10&&Math.abs(dy)<10)return;
+  if(Math.abs(dx)>Math.abs(dy))setDir(dx>0?1:-1,0);
+  else setDir(0,dy>0?1:-1);
+  e.preventDefault();
+},{passive:false});
+
+function drawScreamerFace(t){
+  sctx.fillStyle='#000';sctx.fillRect(0,0,600,400);
+  const j=()=>(Math.random()-0.5)*10;
+  const x=300+j(),y=200+j();
+  const f=0.85+0.35*Math.abs(Math.sin(t*4));
+  sctx.save();sctx.translate(x,y);sctx.scale(f,f);
+  sctx.fillStyle='#d4aa82';sctx.beginPath();sctx.ellipse(0,0,120,150,0,0,Math.PI*2);sctx.fill();
+  sctx.fillStyle='#f0d0b0';sctx.beginPath();sctx.ellipse(0,-10,115,145,0,0,Math.PI*2);sctx.fill();
+  const eh=55+25*Math.abs(Math.sin(t*6));
+  sctx.fillStyle='#fff';
+  sctx.beginPath();sctx.ellipse(-45,-20,40,eh,0,0,Math.PI*2);sctx.fill();
+  sctx.beginPath();sctx.ellipse(45,-20,40,eh,0,0,Math.PI*2);sctx.fill();
+  sctx.fillStyle='#bb0000';
+  sctx.beginPath();sctx.ellipse(-45,-20,22,30+12*Math.abs(Math.sin(t*8)),0,0,Math.PI*2);sctx.fill();
+  sctx.beginPath();sctx.ellipse(45,-20,22,30+12*Math.abs(Math.sin(t*8)),0,0,Math.PI*2);sctx.fill();
+  sctx.fillStyle='#000';
+  sctx.beginPath();sctx.ellipse(-45,-20,8,9,0,0,Math.PI*2);sctx.fill();
+  sctx.beginPath();sctx.ellipse(45,-20,8,9,0,0,Math.PI*2);sctx.fill();
+  const mw=65+25*Math.abs(Math.sin(t*5)),mh=28+18*Math.abs(Math.sin(t*7));
+  sctx.fillStyle='#6b0000';sctx.beginPath();sctx.ellipse(0,80,mw,mh,0,0,Math.PI*2);sctx.fill();
+  sctx.fillStyle='#ff3333';sctx.beginPath();sctx.ellipse(0,88,mw-8,mh-4,0,0,Math.PI);sctx.fill();
+  sctx.strokeStyle='#ff1010';sctx.lineWidth=3+Math.abs(Math.sin(t*9))*3;
+  for(let i=0;i<16;i++){
+    const a=i*Math.PI/8+t*0.5,r=165+j();
+    sctx.beginPath();sctx.moveTo(0,0);sctx.lineTo(Math.cos(a)*r,Math.sin(a)*r);sctx.stroke();
+  }
+  sctx.restore();
+  sctx.fillStyle=`rgba(255,0,0,${0.08+0.08*Math.sin(t*12)})`;
+  sctx.fillRect(0,0,600,400);
+}
+
+let screamStart=0,screamAnim;
+function triggerScream(){
+  if(screamShown)return;
+  screamShown=true;
+  running=false;clearInterval(loop);
+  const el=document.getElementById('screamer');
+  el.style.display='flex';
+  screamStart=Date.now();
+  try{
+    const ac=new AudioContext();
+    const osc=ac.createOscillator(),gain=ac.createGain();
+    osc.connect(gain);gain.connect(ac.destination);
+    osc.type='sawtooth';
+    osc.frequency.setValueAtTime(960,ac.currentTime);
+    osc.frequency.linearRampToValueAtTime(200,ac.currentTime+0.6);
+    gain.gain.setValueAtTime(0.45,ac.currentTime);
+    gain.gain.linearRampToValueAtTime(0,ac.currentTime+1.8);
+    osc.start();osc.stop(ac.currentTime+1.8);
+  }catch(e){}
+  function animScream(){
+    const t=(Date.now()-screamStart)/1000;
+    drawScreamerFace(t);
+    if(t<4)screamAnim=requestAnimationFrame(animScream);
+    else closeScream();
+  }
+  screamAnim=requestAnimationFrame(animScream);
+  el.onclick=closeScream;
+  document.addEventListener('keydown',closeScream,{once:true});
+}
+
+function closeScream(){
+  cancelAnimationFrame(screamAnim);
+  document.getElementById('screamer').style.display='none';
+  draw();
+  const ov=document.getElementById('overlay');
+  ov.style.display='flex';
+  document.getElementById('overlay-box').querySelector('h2').textContent='😱 Напугались?';
+  document.getElementById('overlay-box').querySelector('p').textContent='Давай ещё разок! Теперь ты знаешь... или нет? 😈';
+}
+
+draw();
+</script>
+</body>
+</html>
